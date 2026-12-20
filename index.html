@@ -492,7 +492,7 @@ function clean(S){
   return {name:String(S?.name||'Set sem nome').slice(0,80),ts:+S?.ts||0,
     padPan:PANS[S?.padPan]?S.padPan:'R',clickPan:PANS[S?.clickPan]?S.clickPan:'L',click:CLICKS[S?.click]?S.click:'beep',
     songs:(Array.isArray(S?.songs)?S.songs:[]).slice(0,60).map(x=>({t:String(x?.t||'').slice(0,80),k:c(x?.k,0,11,7),m:MODES[x?.m]?x.m:'neutro',
-      bpm:c(x?.bpm,40,240,120),sig:SIGS[x?.sig]?x.sig:'4',tex:TIMBRES[x?.tex]?x.tex:'quente',ck:x?.ck!==false,yt:ytOk(x?.yt)?String(x.yt).slice(0,200):''}))};
+      bpm:c(x?.bpm,40,240,120),sig:SIGS[x?.sig]?x.sig:'4',tex:TIMBRES[x?.tex]?x.tex:'quente',ck:x?.ck!==false,yt:ytOk(x?.yt)?String(x.yt).slice(0,200):'',ar:String(x?.ar||'').slice(0,80)}))};
 }
 function saveSet(id){
   cache();if(!db)return;pending[id]=1;clearTimeout(tmr[id]);
@@ -598,7 +598,8 @@ vSet.addEventListener('click',e=>{
   if(a==='new')return newSet();
   if(!S)return;
   if(a==='play')return playSong(cur,i);
-  if(a==='find')return findSong(li,i);
+  if(a==='find')return findForm(li,i);
+  if(a==='go')return findSong(li,i);
   if(a==='pick'){const r=li._res?.[+b.dataset.r];if(!r)return;const x=S.songs[i];
     if(r.k!=null)x.k=r.k;if(r.minor)x.m='menor';else if(r.k!=null&&x.m==='menor')x.m='neutro';
     if(r.bpm)x.bpm=r.bpm;if(r.sig)x.sig=r.sig;if(!x.t)x.t=r.title;
@@ -647,17 +648,26 @@ async function gsb(path,params){
   for(const [k,v] of Object.entries(params))u.searchParams.set(k,v);
   const r=await fetch(u);if(r.status===401||r.status===403)throw new Error('chave');if(!r.ok)throw new Error('rede');return r.json();
 }
-async function findSong(li,i){
+function findForm(li,i){
   const box=li.querySelector('.res'),x=sets[cur].songs[i];box.hidden=false;
+  box.innerHTML=`<div class="bar"><label class="fld grow">Artista ou ministério (ajuda a achar a versão certa)<input class="ar" value="${esc(x.ar||'')}" placeholder="Ex.: Hillsong United" maxlength="80"></label><button type="button" class="btn go" data-a="go">Buscar</button><button type="button" class="lnk" data-a="close">Fechar</button></div><div class="out"></div>`;
+  const inp=box.querySelector('.ar');inp.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();findSong(li,i)}});
+  if(gsbKey&&x.t.trim())findSong(li,i);else inp.focus();
+}
+async function findSong(li,i){
+  const x=sets[cur].songs[i],ar=li.querySelector('.res .ar');
+  if(ar&&ar.value.trim()!==(x.ar||'')){x.ar=ar.value.trim();touch()}
+  const box=li.querySelector('.res .out');
   const msg=t=>{box.innerHTML='';const p=document.createElement('p');p.textContent=t;box.append(p)};
   if(!gsbKey){msg('Primeiro cole a sua chave do GetSongBPM no quadro "Busca de tom e BPM pela internet", logo abaixo das músicas.');const d=document.querySelector('.api');if(d){d.open=true;d.scrollIntoView({behavior:'smooth',block:'center'})}return}
   const q=x.t.trim();if(!q){msg('Digite o nome da música primeiro.');li.querySelector('[data-f=t]').focus();return}
   if(!navigator.onLine){msg('Sem internet agora. Preencha o tom e o BPM na mão ou use o Tap na aba Pad.');return}
   msg('Buscando “'+q+'”…');
   try{
-    const j=await gsb('search',{type:'song',lookup:q});
-    const list=Array.isArray(j.search)?j.search.slice(0,6):[];
-    if(!list.length){msg('Não encontrei “'+q+'”. Tente o nome original (em inglês, se for versão) ou preencha na mão.');return}
+    const a=(x.ar||'').trim();
+    const j=await gsb('search',a?{type:'both',lookup:'song:'+q+' artist:'+a}:{type:'song',lookup:q});
+    const list=Array.isArray(j.search)?j.search.slice(0,12):[];
+    if(!list.length){msg('Não encontrei “'+q+'”'+(a?' de '+a:'')+'. Confira a grafia, tente sem o artista ou com o nome original (em inglês, se for versão). Se não achar, preencha na mão.');return}
     let res=await Promise.all(list.map(async o=>{
       if(o.tempo&&o.key_of)return toRes(o);
       try{const d=await gsb('song',{id:o.id});return toRes({...o,...(d.song||{})})}catch(e){return toRes(o)}
@@ -665,7 +675,7 @@ async function findSong(li,i){
     res=res.filter(r=>r.k!=null||r.bpm);
     if(!res.length){msg('Achei a música, mas sem tom ou BPM cadastrados. Preencha na mão.');return}
     li._res=res;
-    box.innerHTML='<p>Escolha a versão certa para preencher:</p>'+res.map((r,n)=>`<button type="button" data-a="pick" data-r="${n}"><b>${esc(r.title)}</b> – ${esc(r.artist||'artista desconhecido')}<br>${r.k!=null?'Tom '+esc(NAMES[r.k]+(r.minor?'m':'')):'Tom ?'} · ${r.bpm?r.bpm+' BPM':'BPM ?'}${r.sig?' · '+esc(SIGS[r.sig]):''}</button>`).join('')+'<p><button type="button" data-a="close" class="lnk">Fechar</button></p>';
+    box.innerHTML='<p>Escolha a versão certa para preencher:</p>'+res.map((r,n)=>`<button type="button" data-a="pick" data-r="${n}"><b>${esc(r.title)}</b> – ${esc(r.artist||'artista desconhecido')}<br>${r.k!=null?'Tom '+esc(NAMES[r.k]+(r.minor?'m':'')):'Tom ?'} · ${r.bpm?r.bpm+' BPM':'BPM ?'}${r.sig?' · '+esc(SIGS[r.sig]):''}</button>`).join('')+(a?'':'<p>Não achou a versão certa? Escreva o artista acima e busque de novo.</p>')+'<p>Se o BPM parecer rápido ou lento demais, pode ser o dobro ou a metade do tempo da música.</p>';
   }catch(e){msg(e.message==='chave'?'A chave do GetSongBPM não foi aceita. Confira se colou a chave inteira.':'Não consegui buscar agora. Confira a internet e tente de novo.')}
 }
 

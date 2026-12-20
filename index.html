@@ -136,6 +136,7 @@ body{padding-bottom:env(safe-area-inset-bottom)}
 <nav class="tabs" aria-label="Seções"><a href="#pad">Pad</a><a href="#setlist">Set list</a><button class="btn" id="install" type="button" hidden>Instalar app</button></nav>
 <div class="sheet" id="iosHelp" hidden role="dialog" aria-labelledby="iosT"><h2 id="iosT">Instalar no iPhone ou iPad</h2><ol><li>Abra este endereço no <b>Safari</b>.</li><li>Toque em <b>Compartilhar</b> (o quadrado com a seta para cima).</li><li>Escolha <b>Adicionar à Tela de Início</b> e depois <b>Adicionar</b>.</li></ol><button class="btn go" id="iosOk" type="button">Entendi</button></div>
 <div class="sheet" id="recv" hidden role="dialog" aria-labelledby="recvT"><h2 id="recvT">Receber set</h2><p id="recvTxt"></p>
+  <textarea id="copyBox" hidden rows="7" readonly style="width:100%;font:15px/1.4 Sora,sans-serif;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)"></textarea>
   <div id="recvPaste" hidden><label class="fld">Cole aqui o link do set<input id="recvIn" type="url" autocomplete="off" placeholder="https://…#s=…"></label></div>
   <div class="bar" style="margin-top:12px"><button class="btn go" id="recvOk" type="button">Salvar no app</button><button class="btn" id="recvNo" type="button">Cancelar</button></div></div>
 <main>
@@ -213,7 +214,7 @@ body{padding-bottom:env(safe-area-inset-bottom)}
     <button class="btn" id="setNew" type="button">Novo set</button>
     <button class="btn" id="setDup" type="button">Duplicar</button>
     <button class="btn" id="setDel" type="button">Excluir set</button>
-    <button class="btn go" id="setShare" type="button">Compartilhar set</button>
+    <button class="btn go" id="setShare" type="button">Copiar para o WhatsApp</button>
     <button class="btn" id="setPaste" type="button">Receber set</button>
   </div>
   <div id="setBody"></div>
@@ -700,6 +701,7 @@ async function unpack(t){
   else if(kind!=='j')throw new Error('bad');
   return JSON.parse(new TextDecoder().decode(raw));
 }
+function resetSheet(){$('recvT').textContent='Receber set';$('copyBox').hidden=true;$('recvPaste').hidden=true;$('recvNo').hidden=false;$('recv').dataset.mode=''}
 const appUrl=()=>location.origin+location.pathname;
 let incoming=null;
 async function openShared(code){
@@ -709,7 +711,7 @@ async function openShared(code){
     incoming={id,S};
     const exists=!!sets[id];
     $('recvTxt').textContent=`“${S.name}” · ${S.songs.length} ${S.songs.length>1?'músicas':'música'}: `+S.songs.map(x=>(x.t||'Sem nome')+' ('+NAMES[x.k]+(x.m==='menor'?'m':'')+', '+x.bpm+')').join(', ')+'.'+(exists?' Você já tem esse set; ele será atualizado com esta versão.':'');
-    $('recvPaste').hidden=true;$('recvOk').textContent=exists?'Atualizar set':'Salvar no app';$('recv').hidden=false;
+    resetSheet();$('recvOk').textContent=exists?'Atualizar set':'Salvar no app';$('recv').hidden=false;
   }catch(e){$('recvTxt').textContent=e?.message==='old'?'Este navegador é antigo demais para abrir o set. Atualize o sistema ou abra em outro navegador.':'Esse link de set está incompleto ou não é deste app. Peça para enviarem de novo.';$('recvPaste').hidden=true;incoming=null;$('recvOk').textContent='Ok';$('recv').hidden=false}
 }
 function checkShared(){
@@ -725,15 +727,23 @@ $('recvOk').addEventListener('click',()=>{
   cloud('Set “'+S.name+'” salvo neste aparelho.');
 });
 $('recvNo').addEventListener('click',()=>{$('recv').hidden=true;incoming=null});
-$('setPaste').addEventListener('click',()=>{incoming=null;$('recvTxt').textContent='Se você recebeu um link de set e ele abriu fora do app, copie o link e cole aqui.';$('recvIn').value='';$('recvPaste').hidden=false;$('recvOk').textContent='Abrir set';$('recv').hidden=false;$('recvIn').focus()});
+$('setPaste').addEventListener('click',()=>{resetSheet();incoming=null;$('recvTxt').textContent='Se você recebeu um link de set e ele abriu fora do app, copie o link e cole aqui.';$('recvIn').value='';$('recvPaste').hidden=false;$('recvOk').textContent='Abrir set';$('recv').hidden=false;$('recvIn').focus()});
+async function shareText(S,id){
+  const url=appUrl()+'#s='+await pack({v:1,id,set:S});
+  return '*'+S.name+'*\n'+S.songs.map((x,i)=>(i+1)+'. '+(x.t||'Sem nome')+' – *'+NAMES[x.k]+(x.m==='menor'?'m':'')+'* · '+x.bpm+' BPM').join('\n')+'\n\nAbrir o set no app Pad:\n'+url;
+}
+function showCopy(t){$('recvT').textContent='Copiar set';$('recvTxt').textContent='Toque e segure no texto abaixo, escolha Selecionar tudo e depois Copiar. Em seguida, cole no grupo do WhatsApp.';
+  $('copyBox').value=t;$('copyBox').hidden=false;$('recvPaste').hidden=true;$('recvNo').hidden=true;$('recvOk').textContent='Fechar';incoming=null;$('recv').dataset.mode='copy';$('recv').hidden=false;$('copyBox').select()}
 $('setShare').addEventListener('click',async()=>{
-  const S=sets[cur];if(!S)return;
-  if(!S.songs.length){cloud('Adicione músicas antes de compartilhar.');return}
-  const url=appUrl()+'#s='+await pack({v:1,id:cur,set:S});
-  const text='Set “'+S.name+'”: '+S.songs.map((x,i)=>(i+1)+'. '+(x.t||'Sem nome')+' – '+NAMES[x.k]+(x.m==='menor'?'m':'')+' · '+x.bpm+' BPM').join('\n')+'\n\nAbra no app Pad para música:';
-  try{if(navigator.share){await navigator.share({title:S.name,text:text+' ',url});cloud('Set compartilhado.');return}}catch(e){if(e.name==='AbortError')return}
-  try{await navigator.clipboard.writeText(text+'\n'+url);cloud('Link do set copiado. Cole no grupo da escala.')}
-  catch(e){$('recvTxt').textContent='Copie o link abaixo e mande para a escala:';$('recvIn').value=url;$('recvPaste').hidden=false;$('recvOk').textContent='Fechar';incoming=null;$('recv').dataset.mode='copy';$('recv').hidden=false;$('recvIn').select()}
+  const S=sets[cur],id=cur;if(!S)return;
+  if(!S.songs.length){cloud('Adicione músicas antes de copiar o set.');return}
+  const done=()=>{const b=$('setShare');b.textContent='Copiado! Agora cole no WhatsApp';cloud('Set copiado. Abra o grupo da escala no WhatsApp, toque e segure no campo de mensagem e escolha Colar.');setTimeout(()=>b.textContent='Copiar para o WhatsApp',3500)};
+  const p=shareText(S,id);
+  try{
+    if(window.ClipboardItem&&navigator.clipboard?.write){await navigator.clipboard.write([new ClipboardItem({'text/plain':p.then(t=>new Blob([t],{type:'text/plain'}))})]);return done()}
+  }catch(e){}
+  const t=await p;
+  try{await navigator.clipboard.writeText(t);done()}catch(e){showCopy(t)}
 });
 checkShared();
 

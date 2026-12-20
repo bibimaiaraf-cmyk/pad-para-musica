@@ -213,6 +213,7 @@ body{padding-bottom:env(safe-area-inset-bottom)}
   </div>
   <div id="setBody"></div>
   <div class="bar"><button class="btn" id="exp" type="button">Exportar sets</button><label class="btn" style="display:inline-grid;place-items:center;cursor:pointer">Importar sets<input id="imp" type="file" accept=".json,application/json" hidden></label></div>
+  <p class="tips">Dados de tom e BPM da busca: <a href="https://getsongbpm.com">GetSongBPM</a>.</p>
   <p id="cloud">Seus sets ficam salvos neste aparelho. Para levar para outro aparelho, use Exportar e depois Importar lá.</p>
 </section>
 
@@ -531,7 +532,6 @@ function render(){
       <p>Funciona melhor com worship internacional; louvores nacionais podem não aparecer. O tom é o da gravação original.</p>
     </details>`:''}
     <p class="tips">Dica: no culto, as setas ← → do teclado (ou um pedal de virar página) passam para a música anterior ou a próxima. Espaço para tudo.</p>
-    ${CAN_SEARCH?'<p class="tips">Dados de BPM e tom: <a href="https://getsongbpm.com" target="_blank" rel="noopener">GetSongBPM</a>.</p>':''}
   </div>`;
   renderNow();
 }

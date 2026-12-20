@@ -135,6 +135,9 @@ body{padding-bottom:env(safe-area-inset-bottom)}
 <body>
 <nav class="tabs" aria-label="Seções"><a href="#pad">Pad</a><a href="#setlist">Set list</a><button class="btn" id="install" type="button" hidden>Instalar app</button></nav>
 <div class="sheet" id="iosHelp" hidden role="dialog" aria-labelledby="iosT"><h2 id="iosT">Instalar no iPhone ou iPad</h2><ol><li>Abra este endereço no <b>Safari</b>.</li><li>Toque em <b>Compartilhar</b> (o quadrado com a seta para cima).</li><li>Escolha <b>Adicionar à Tela de Início</b> e depois <b>Adicionar</b>.</li></ol><button class="btn go" id="iosOk" type="button">Entendi</button></div>
+<div class="sheet" id="recv" hidden role="dialog" aria-labelledby="recvT"><h2 id="recvT">Receber set</h2><p id="recvTxt"></p>
+  <div id="recvPaste" hidden><label class="fld">Cole aqui o link do set<input id="recvIn" type="url" autocomplete="off" placeholder="https://…#s=…"></label></div>
+  <div class="bar" style="margin-top:12px"><button class="btn go" id="recvOk" type="button">Salvar no app</button><button class="btn" id="recvNo" type="button">Cancelar</button></div></div>
 <main>
 <header>
 <h1>Pad para música</h1>
@@ -210,6 +213,8 @@ body{padding-bottom:env(safe-area-inset-bottom)}
     <button class="btn" id="setNew" type="button">Novo set</button>
     <button class="btn" id="setDup" type="button">Duplicar</button>
     <button class="btn" id="setDel" type="button">Excluir set</button>
+    <button class="btn go" id="setShare" type="button">Compartilhar set</button>
+    <button class="btn" id="setPaste" type="button">Receber set</button>
   </div>
   <div id="setBody"></div>
   <div class="bar"><button class="btn" id="exp" type="button">Exportar sets</button><label class="btn" style="display:inline-grid;place-items:center;cursor:pointer">Importar sets<input id="imp" type="file" accept=".json,application/json" hidden></label></div>
@@ -474,7 +479,7 @@ function view(){
   const on=location.hash==='#setlist';vPad.hidden=on;vSet.hidden=!on;
   document.querySelectorAll('.tabs a').forEach(a=>a.setAttribute('aria-current',(a.hash==='#setlist')===on?'page':'false'));
 }
-addEventListener('hashchange',view);view();
+addEventListener('hashchange',()=>{if(!checkShared())view()});view();
 
 let sets={},cur=null,db=null,uid=null,playing=null;
 const pending={},tmr={},chain={};
@@ -679,6 +684,58 @@ async function findSong(li,i){
     box.innerHTML='<p>Escolha a versão certa para preencher:</p>'+res.map((r,n)=>`<button type="button" data-a="pick" data-r="${n}"><b>${esc(r.title)}</b> – ${esc(r.artist||'artista desconhecido')}<br>${r.k!=null?'Tom '+esc(NAMES[r.k]+(r.minor?'m':'')):'Tom ?'} · ${r.bpm?r.bpm+' BPM':'BPM ?'}${r.sig?' · '+esc(SIGS[r.sig]):''}</button>`).join('')+(a?'':'<p>Não achou a versão certa? Escreva o artista acima e busque de novo.</p>')+'<p>Se o BPM parecer rápido ou lento demais, pode ser o dobro ou a metade do tempo da música.</p>';
   }catch(e){msg(e.message==='chave'?'A chave do GetSongBPM não foi aceita. Confira se colou a chave inteira.':'Não consegui buscar agora. Confira a internet e tente de novo.')}
 }
+
+/* ---------- compartilhar set por link ---------- */
+const b64u={enc:b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''),
+  dec:t=>{t=t.replace(/-/g,'+').replace(/_/g,'/');return Uint8Array.from(atob(t),c=>c.charCodeAt(0))}};
+async function pack(obj){
+  const raw=new TextEncoder().encode(JSON.stringify(obj));
+  if(window.CompressionStream){const z=await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer();return 'z'+b64u.enc(z)}
+  return 'j'+b64u.enc(raw);
+}
+async function unpack(t){
+  const kind=t[0],bytes=b64u.dec(t.slice(1));
+  let raw=bytes;
+  if(kind==='z'){if(!window.DecompressionStream)throw new Error('old');raw=new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer())}
+  else if(kind!=='j')throw new Error('bad');
+  return JSON.parse(new TextDecoder().decode(raw));
+}
+const appUrl=()=>location.origin+location.pathname;
+let incoming=null;
+async function openShared(code){
+  try{
+    const o=await unpack(code),S=clean(o.set),id=String(o.id||'').replace(/[^\w-]/g,'').slice(0,40)||newId();
+    if(!o.set||!S.songs.length)throw 0;
+    incoming={id,S};
+    const exists=!!sets[id];
+    $('recvTxt').textContent=`“${S.name}” · ${S.songs.length} ${S.songs.length>1?'músicas':'música'}: `+S.songs.map(x=>(x.t||'Sem nome')+' ('+NAMES[x.k]+(x.m==='menor'?'m':'')+', '+x.bpm+')').join(', ')+'.'+(exists?' Você já tem esse set; ele será atualizado com esta versão.':'');
+    $('recvPaste').hidden=true;$('recvOk').textContent=exists?'Atualizar set':'Salvar no app';$('recv').hidden=false;
+  }catch(e){$('recvTxt').textContent=e?.message==='old'?'Este navegador é antigo demais para abrir o set. Atualize o sistema ou abra em outro navegador.':'Esse link de set está incompleto ou não é deste app. Peça para enviarem de novo.';$('recvPaste').hidden=true;incoming=null;$('recvOk').textContent='Ok';$('recv').hidden=false}
+}
+function checkShared(){
+  const m=location.hash.match(/^#s=([\w-]+)$/);if(!m)return false;
+  history.replaceState(null,'',location.pathname+'#setlist');view();openShared(m[1]);return true;
+}
+$('recvOk').addEventListener('click',()=>{
+  if($('recv').dataset.mode==='copy'){$('recv').hidden=true;$('recv').dataset.mode='';return}
+  if(!$('recvPaste').hidden){const m=$('recvIn').value.match(/#s=([\w-]+)/);if(!m){$('recvTxt').textContent='Não achei um set nesse link. Copie a mensagem inteira com o link e cole de novo.';return}openShared(m[1]);return}
+  $('recv').hidden=true;if(!incoming)return;
+  const {id,S}=incoming;S.ts=Date.now();sets[id]=S;cur=id;incoming=null;saveSet(id);render();
+  if(location.hash!=='#setlist')location.hash='#setlist';
+  cloud('Set “'+S.name+'” salvo neste aparelho.');
+});
+$('recvNo').addEventListener('click',()=>{$('recv').hidden=true;incoming=null});
+$('setPaste').addEventListener('click',()=>{incoming=null;$('recvTxt').textContent='Se você recebeu um link de set e ele abriu fora do app, copie o link e cole aqui.';$('recvIn').value='';$('recvPaste').hidden=false;$('recvOk').textContent='Abrir set';$('recv').hidden=false;$('recvIn').focus()});
+$('setShare').addEventListener('click',async()=>{
+  const S=sets[cur];if(!S)return;
+  if(!S.songs.length){cloud('Adicione músicas antes de compartilhar.');return}
+  const url=appUrl()+'#s='+await pack({v:1,id:cur,set:S});
+  const text='Set “'+S.name+'”: '+S.songs.map((x,i)=>(i+1)+'. '+(x.t||'Sem nome')+' – '+NAMES[x.k]+(x.m==='menor'?'m':'')+' · '+x.bpm+' BPM').join('\n')+'\n\nAbra no app Pad para música:';
+  try{if(navigator.share){await navigator.share({title:S.name,text:text+' ',url});cloud('Set compartilhado.');return}}catch(e){if(e.name==='AbortError')return}
+  try{await navigator.clipboard.writeText(text+'\n'+url);cloud('Link do set copiado. Cole no grupo da escala.')}
+  catch(e){$('recvTxt').textContent='Copie o link abaixo e mande para a escala:';$('recvIn').value=url;$('recvPaste').hidden=false;$('recvOk').textContent='Fechar';incoming=null;$('recv').dataset.mode='copy';$('recv').hidden=false;$('recvIn').select()}
+});
+checkShared();
 
 render();
 

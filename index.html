@@ -485,7 +485,8 @@ const cloud=t=>$('cloud').textContent=t;
 
 function ytOk(u){try{const h=new URL(u).hostname.replace(/^(www|m|music)\./,'');return /^https:/.test(u)&&(h==='youtube.com'||h==='youtu.be')}catch(e){return false}}
 const CAN_SEARCH=!window.claude?.use;
-let gsbKey='';try{gsbKey=localStorage.getItem('gsb-key')||''}catch(e){}
+const GSB_APP_KEY='94bfe611143763fa722f39c1fa923784';
+let gsbKey=GSB_APP_KEY;try{gsbKey=localStorage.getItem('gsb-key')||GSB_APP_KEY}catch(e){}
 function ytHTML(x){return ytOk(x.yt)?`<a class="lnk red" href="${esc(x.yt)}" target="_blank" rel="noopener">▶ Abrir no YouTube</a>`:`<a class="lnk" href="https://www.youtube.com/results?search_query=${encodeURIComponent(x.t||'')}" target="_blank" rel="noopener">Procurar no YouTube</a>`}
 function clean(S){
   const c=(v,a,b,d)=>Number.isFinite(+v)?Math.min(b,Math.max(a,Math.round(+v))):d;
@@ -526,9 +527,9 @@ function render(){
     <ol id="songs">${S.songs.map((x,i)=>songHTML(x,i)).join('')}</ol>
     ${S.songs.length?'':'<div class="empty">Nenhuma música ainda. Adicione a primeira abaixo.</div>'}
     <div class="bar"><button class="btn go" type="button" data-a="add">Adicionar música</button></div>
-    ${CAN_SEARCH?`<details class="api"${gsbKey?'':' open'}><summary>Busca de tom e BPM pela internet</summary>
-      <p>A busca usa a base gratuita do GetSongBPM. Crie uma conta grátis em <a href="https://getsongbpm.com/api" target="_blank" rel="noopener">getsongbpm.com/api</a>, copie a chave (API key) e cole aqui. Ela fica salva só neste aparelho.</p>
-      <div class="bar"><label class="fld grow">Chave do GetSongBPM<input id="gsbKey" type="text" autocomplete="off" spellcheck="false" value="${esc(gsbKey)}" placeholder="Cole sua chave aqui"></label></div>
+    ${CAN_SEARCH?`<details class="api"><summary>Busca de tom e BPM pela internet</summary>
+      <p>A busca usa a base gratuita do GetSongBPM e já vem pronta para usar. Só troque a chave abaixo se quiser usar uma sua (de <a href="https://getsongbpm.com/api" target="_blank" rel="noopener">getsongbpm.com/api</a>).</p>
+      <div class="bar"><label class="fld grow">Chave do GetSongBPM<input id="gsbKey" type="text" autocomplete="off" spellcheck="false" value="${esc(gsbKey===GSB_APP_KEY?'':gsbKey)}" placeholder="Usando a chave do app"></label></div>
       <p>Funciona melhor com worship internacional; louvores nacionais podem não aparecer. O tom é o da gravação original.</p>
     </details>`:''}
     <p class="tips">Dica: no culto, as setas ← → do teclado (ou um pedal de virar página) passam para a música anterior ou a próxima. Espaço para tudo.</p>
@@ -617,7 +618,7 @@ vSet.addEventListener('click',e=>{
 });
 vSet.addEventListener('input',e=>{
   const t=e.target,S=sets[cur];if(!S)return;
-  if(t.id==='gsbKey'){gsbKey=t.value.trim();try{localStorage.setItem('gsb-key',gsbKey)}catch(e){}return}
+  if(t.id==='gsbKey'){const v=t.value.trim();gsbKey=v||GSB_APP_KEY;try{v?localStorage.setItem('gsb-key',v):localStorage.removeItem('gsb-key')}catch(e){}return}
   if(t.id==='setName'){S.name=t.value||'Set sem nome';const o=$('setSel').selectedOptions[0];if(o)o.textContent=S.name;touch();return}
   if(t.dataset.o){S[t.dataset.o]=t.value;touch();if(playing?.id===cur){state[t.dataset.o]=t.value;syncAll();route()}return}
   const f=t.dataset.f,li=t.closest('.song');if(!f||!li)return;

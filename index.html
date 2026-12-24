@@ -202,7 +202,7 @@ body{padding-bottom:env(safe-area-inset-bottom)}
     <p class="tips">Ligue a saída estéreo (P2 ou interface) em dois canais da mesa: o lado do clique vai só para o retorno/fone, o lado do pad vai para o PA. Com tudo no centro, os dois saem nos dois lados.</p>
   </div>
 </section>
-<p class="tips" style="grid-column:1/-1">Versão 2 · clique em loop (24/12)</p>
+<p class="tips" style="grid-column:1/-1">Versão 3 · som em segundo plano no iPhone (24/12)</p>
 </main>
 
 <section id="vSet" hidden>
@@ -296,7 +296,7 @@ for(const id of Object.keys(fmt)){
 function save(){try{localStorage.setItem('pad-settings',JSON.stringify({...state,key:null}))}catch(e){}}
 
 /* ---------- áudio ---------- */
-let ctx,master,filter,dry,wet,verb,lfo,lfoGain,voice=null,airBuf,padPan,clickPan,clickBus,noiseBuf;
+let outBus,outEl=null,ctx,master,filter,dry,wet,verb,lfo,lfoGain,voice=null,airBuf,padPan,clickPan,clickBus,noiseBuf;
 
 function impulse(sec){
   const len=ctx.sampleRate*sec,b=ctx.createBuffer(2,len,ctx.sampleRate);
@@ -315,10 +315,25 @@ function init(){
   {const d=airBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}
   ctx.destination.channelCount=Math.min(2,ctx.destination.maxChannelCount||2);
   padPan=ctx.createStereoPanner();
-  master.connect(comp).connect(padPan).connect(ctx.destination);
+  outBus=ctx.createGain();
+  master.connect(comp).connect(padPan).connect(outBus);
   clickBus=ctx.createGain();clickPan=ctx.createStereoPanner();
   const lim=ctx.createDynamicsCompressor();lim.threshold.value=-3;lim.knee.value=0;lim.ratio.value=20;lim.attack.value=.001;lim.release.value=.06;
-  clickBus.connect(lim).connect(clickPan).connect(ctx.destination);
+  clickBus.connect(lim).connect(clickPan).connect(outBus);
+  /* No iPhone, o som sai por um player de áudio (como um app de música):
+     assim o iOS continua tocando com o app em segundo plano ou a tela bloqueada. */
+  if(isIOS&&ctx.createMediaStreamDestination){
+    const msd=ctx.createMediaStreamDestination();msd.channelCount=2;outBus.connect(msd);
+    outEl=document.createElement('audio');outEl.setAttribute('playsinline','');outEl.srcObject=msd.stream;document.body.append(outEl);
+    outEl.play().catch(()=>{outBus.disconnect();outBus.connect(ctx.destination);outEl=null});
+  }else outBus.connect(ctx.destination);
+  try{
+    const ms=navigator.mediaSession;if(ms){
+      ms.metadata=new MediaMetadata({title:'Pad para música',artist:'Pad e clique',artwork:[{src:'icons/icon-512.png',sizes:'512x512',type:'image/png'}]});
+      ms.setActionHandler('pause',()=>stopAll());ms.setActionHandler('stop',()=>stopAll());
+      ms.setActionHandler('play',()=>{ctx.resume?.();outEl?.play().catch(()=>{})});
+    }
+  }catch(e){}
   noiseBuf=ctx.createBuffer(1,ctx.sampleRate*.2,ctx.sampleRate);
   const nd=noiseBuf.getChannelData(0);for(let i=0;i<nd.length;i++)nd[i]=Math.random()*2-1;
   apply();route();
@@ -400,7 +415,7 @@ function vis(){
 function drawBeats(){$('beats').innerHTML=Array.from({length:+state.sig},(_,i)=>`<i class="${i===0?'first':''}"></i>`).join('');mBeat=-1}
 function flash(b){$('beats').querySelectorAll('i').forEach((el,i)=>el.classList.toggle('hit',i===b&&mOn))}
 function metro(on){
-  init();ctx.resume?.();
+  init();ctx.resume?.();outEl?.paused&&outEl.play().catch(()=>{});
   mOn=on??!mOn;
   cancelAnimationFrame(mRaf);clearTimeout(rebuildT);
   if(mOn){mBeat=-1;startClick(false).then(()=>{cancelAnimationFrame(mRaf);if(mOn)mRaf=requestAnimationFrame(vis)}).catch(()=>{})}
@@ -468,7 +483,7 @@ function release(v){
   setTimeout(()=>v.out.disconnect(),(f+.5)*1000);
 }
 function play(k,force){
-  init();ctx.resume?.();
+  init();ctx.resume?.();outEl?.paused&&outEl.play().catch(()=>{});
   if(state.key===k&&!force){stop();return}
   release(voice);voice=makeVoice(k);state.key=k;ui();
 }
@@ -778,7 +793,7 @@ async function wake(on){
 }
 const busy=()=>state.key!==null||mOn;
 setInterval(()=>wake(busy()),2000);
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){wake(busy());ctx?.resume?.()}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){wake(busy());ctx?.resume?.();if(outEl?.paused&&busy())outEl.play().catch(()=>{})}});
 try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
 // iOS: um áudio HTML silencioso em loop faz o som sair mesmo com a chave de silencioso ligada
 let unmuted=false;
@@ -788,7 +803,7 @@ function iosUnmute(){
   w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
   const a=new Audio(URL.createObjectURL(new Blob([b],{type:'audio/wav'})));a.loop=true;a.setAttribute('playsinline','');a.play().catch(()=>{unmuted=false});
 }
-addEventListener('pointerdown',iosUnmute,true);
+addEventListener('pointerdown',()=>{if(!outEl)iosUnmute()},true);
 if('serviceWorker' in navigator&&isSecureContext)navigator.serviceWorker.register('sw.js').catch(()=>{});
 let deferred=null;
 const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone;

@@ -180,7 +180,7 @@ body{padding-bottom:env(safe-area-inset-bottom)}
       <button class="btn go" id="mGo" type="button">Iniciar clique</button>
     </div>
     <label class="sl">Andamento<input id="bpm" type="range" min="40" max="240" value="120"><output id="bpmO"></output></label>
-    <label class="sl">Volume<input id="cvol" type="range" min="0" max="100" value="80"><output id="cvolO"></output></label>
+    <label class="sl">Volume<input id="cvol" type="range" min="0" max="100" value="100"><output id="cvolO"></output></label>
     <div class="beats" id="beats" aria-hidden="true"></div>
     <div class="group"><h2>Compasso</h2><div class="seg" id="sigs"></div></div>
     <div class="group"><h2>Som do clique</h2><div class="seg" id="clicks"></div></div>
@@ -251,7 +251,7 @@ const SIGS={'2':'2/4','3':'3/4','4':'4/4','6':'6/8'};
 const CLICKS={beep:'Bipe',madeira:'Madeira',cowbell:'Cowbell',chimbal:'Chimbal'};
 const ACCENTS={sim:'Sim',nao:'Não'};
 let state={timbre:'quente',mode:'neutro',vol:70,bright:45,verb:60,fade:4,oct:3,key:null,
-  bpm:120,cvol:80,sig:'4',click:'beep',accent:'sim',padPan:'C',clickPan:'C'};
+  bpm:120,cvol:100,sig:'4',click:'beep',accent:'sim',padPan:'C',clickPan:'C'};
 try{Object.assign(state,JSON.parse(localStorage.getItem('pad-settings')||'{}'),{key:null})}catch(e){}
 
 const $=id=>document.getElementById(id);
@@ -279,9 +279,9 @@ const replay=()=>{if(state.key!==null)play(state.key,true)};
   syncs.push(sync);sync();
 }
 seg($('modes'),MODES,'mode',replay);
-seg($('sigs'),SIGS,'sig',()=>{beat=0;drawBeats()});
-seg($('clicks'),CLICKS,'click',()=>{});
-seg($('accents'),ACCENTS,'accent',()=>{});
+seg($('sigs'),SIGS,'sig',()=>{drawBeats();reclick()});
+seg($('clicks'),CLICKS,'click',()=>reclick());
+seg($('accents'),ACCENTS,'accent',()=>reclick());
 seg($('padPanSeg'),PANS,'padPan',route);
 seg($('clickPanSeg'),PANS,'clickPan',route);
 const syncAll=()=>syncs.forEach(s=>s());
@@ -290,7 +290,7 @@ const fmt={vol:v=>v+'%',bright:v=>v+'%',verb:v=>v+'%',fade:v=>v+' s',oct:v=>v,bp
 function setVal(id,v){state[id]=v;$(id).value=v;$(id+'O').textContent=fmt[id](v);if(id==='bpm')$('bpmV').textContent=v}
 for(const id of Object.keys(fmt)){
   const inp=$(id);setVal(id,state[id]);
-  inp.addEventListener('input',()=>{setVal(id,+inp.value);save();apply();if(id==='oct')replay()});
+  inp.addEventListener('input',()=>{setVal(id,+inp.value);save();apply();if(id==='oct')replay();if(id==='bpm')reclick()});
 }
 function save(){try{localStorage.setItem('pad-settings',JSON.stringify({...state,key:null}))}catch(e){}}
 
@@ -316,7 +316,8 @@ function init(){
   padPan=ctx.createStereoPanner();
   master.connect(comp).connect(padPan).connect(ctx.destination);
   clickBus=ctx.createGain();clickPan=ctx.createStereoPanner();
-  clickBus.connect(clickPan).connect(ctx.destination);
+  const lim=ctx.createDynamicsCompressor();lim.threshold.value=-3;lim.knee.value=0;lim.ratio.value=20;lim.attack.value=.001;lim.release.value=.06;
+  clickBus.connect(lim).connect(clickPan).connect(ctx.destination);
   noiseBuf=ctx.createBuffer(1,ctx.sampleRate*.2,ctx.sampleRate);
   const nd=noiseBuf.getChannelData(0);for(let i=0;i<nd.length;i++)nd[i]=Math.random()*2-1;
   apply();route();
@@ -338,56 +339,75 @@ function apply(){
   master.gain.setTargetAtTime((state.vol/100)**2*.9,t,.1);
   if(voice)tone(voice,t);
   const w=Math.min(1,state.verb/100*(T.space||1));wet.gain.setTargetAtTime(w*1.1,t,.8);dry.gain.setTargetAtTime(1-w*.55,t,.1);
-  clickBus.gain.setTargetAtTime((state.cvol/100)**2,t,.05);
+  clickBus.gain.setTargetAtTime((state.cvol/100)**1.5*2.6,t,.05);
 }
 
 /* ---------- metrônomo ---------- */
-let mOn=false,beat=0,nextT=0,timer=null,taps=[];
-function clickAt(t,acc){
-  const kind=state.click,g=ctx.createGain();g.connect(clickBus);
+let mOn=false,taps=[],mSrc=null,mT0=0,mBar=1,mN=4,mBeat=-1,mGen=0,mRaf=0,rebuildT=null;
+function clickAt(c,dest,t,acc,kind){
+  const g=c.createGain();g.connect(dest);
   const peak=acc?1:.6;
   if(kind==='chimbal'){
-    const n=ctx.createBufferSource();n.buffer=noiseBuf;
-    const hp=ctx.createBiquadFilter();hp.type='highpass';hp.frequency.value=acc?6000:8000;
+    const n=c.createBufferSource();n.buffer=noiseBuf;
+    const hp=c.createBiquadFilter();hp.type='highpass';hp.frequency.value=acc?6000:8000;
     n.connect(hp).connect(g);
     g.gain.setValueAtTime(peak,t);g.gain.exponentialRampToValueAtTime(.001,t+(acc?.09:.05));
     n.start(t);n.stop(t+.12);return;
   }
   const freqs=kind==='beep'?[acc?1600:1000]:kind==='madeira'?[acc?1250:900]:[acc?800*1.12:800,acc?540*1.12:540];
   const type=kind==='beep'?'sine':kind==='madeira'?'triangle':'square';
-  const dur=kind==='beep'?.06:kind==='madeira'?.05:.15;
-  let dest=g;
-  if(kind==='cowbell'){const bp=ctx.createBiquadFilter();bp.type='bandpass';bp.frequency.value=900;bp.Q.value=2;bp.connect(g);dest=bp}
+  const dur=kind==='beep'?.07:kind==='madeira'?.06:.15;
+  let d2=g;
+  if(kind==='cowbell'){const bp=c.createBiquadFilter();bp.type='bandpass';bp.frequency.value=900;bp.Q.value=2;bp.connect(g);d2=bp}
   for(const f of freqs){
-    const o=ctx.createOscillator();o.type=type;o.frequency.value=f;
+    const o=c.createOscillator();o.type=type;o.frequency.value=f;
     if(kind==='madeira')o.frequency.exponentialRampToValueAtTime(f*.6,t+dur);
-    o.connect(dest);o.start(t);o.stop(t+dur+.02);
+    o.connect(d2);o.start(t);o.stop(t+dur+.02);
   }
-  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(peak*(kind==='cowbell'?.6:1),t+.002);
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(peak,t+.002);
   g.gain.exponentialRampToValueAtTime(.001,t+dur);
 }
-function beatLen(){return 60/state.bpm}
-function tick(){
-  while(nextT<ctx.currentTime+.12){
-    const n=+state.sig,b=beat%n;
-    clickAt(nextT,b===0&&state.accent==='sim');
-    const d=Math.max(0,(nextT-ctx.currentTime)*1000);
-    setTimeout(()=>flash(b),d);
-    nextT+=beatLen();beat=(b+1)%n;
-  }
+/* O compasso inteiro vira um trecho de áudio que toca em loop: continua tocando
+   mesmo com o app em segundo plano ou a tela bloqueada, sem depender de temporizador. */
+async function renderBar(){
+  const n=+state.sig,bl=60/state.bpm,sr=ctx.sampleRate,len=Math.round(n*bl*sr);
+  const OC=window.OfflineAudioContext||window.webkitOfflineAudioContext,oc=new OC(1,len,sr);
+  for(let i=0;i<n;i++)clickAt(oc,oc.destination,i*bl,i===0&&state.accent==='sim',state.click);
+  const buf=await oc.startRendering(),d=buf.getChannelData(0);
+  let pk=0;for(let i=0;i<d.length;i++)pk=Math.max(pk,Math.abs(d[i]));
+  if(pk>0){const k=.98/pk;for(let i=0;i<d.length;i++)d[i]*=k}
+  return {buf,n,bl,bar:len/sr};
 }
-function drawBeats(){$('beats').innerHTML=Array.from({length:+state.sig},(_,i)=>`<i class="${i===0?'first':''}"></i>`).join('')}
+async function startClick(keepCount){
+  const gen=++mGen,r=await renderBar();
+  if(gen!==mGen||!mOn)return;
+  const now=ctx.currentTime;let when=now+.06,offset=0;
+  if(mSrc&&keepCount){
+    const oldBl=mBar/mN,k=Math.ceil((when-mT0)/oldBl-1e-6);
+    when=mT0+k*oldBl;offset=(k%mN)%r.n*r.bl;
+    try{mSrc.stop(when)}catch(e){}
+  }else if(mSrc){try{mSrc.stop()}catch(e){}}
+  const s=ctx.createBufferSource();s.buffer=r.buf;s.loop=true;s.connect(clickBus);s.start(when,offset);
+  mSrc=s;mT0=when-offset;mBar=r.bar;mN=r.n;
+}
+function reclick(){if(!mOn)return;clearTimeout(rebuildT);rebuildT=setTimeout(()=>startClick(true),150)}
+function vis(){
+  if(!mOn)return;
+  if(!document.hidden&&mSrc){const el=ctx.currentTime-mT0;if(el>=0){const b=Math.floor((el%mBar)/(mBar/mN));if(b!==mBeat){mBeat=b;flash(b)}}}
+  mRaf=requestAnimationFrame(vis);
+}
+function drawBeats(){$('beats').innerHTML=Array.from({length:+state.sig},(_,i)=>`<i class="${i===0?'first':''}"></i>`).join('');mBeat=-1}
 function flash(b){$('beats').querySelectorAll('i').forEach((el,i)=>el.classList.toggle('hit',i===b&&mOn))}
 function metro(on){
   init();ctx.resume?.();
   mOn=on??!mOn;
-  clearInterval(timer);
-  if(mOn){beat=0;nextT=ctx.currentTime+.06;tick();timer=setInterval(tick,25)}
-  else flash(-1);
+  cancelAnimationFrame(mRaf);clearTimeout(rebuildT);
+  if(mOn){mBeat=-1;startClick(false).then(()=>{cancelAnimationFrame(mRaf);if(mOn)mRaf=requestAnimationFrame(vis)}).catch(()=>{})}
+  else{mGen++;if(mSrc){try{mSrc.stop()}catch(e){}mSrc=null}flash(-1)}
   $('mGo').textContent=mOn?'Parar clique':'Iniciar clique';
   $('mGo').classList.toggle('running',mOn);
 }
-const bump=d=>{setVal('bpm',Math.min(240,Math.max(40,state.bpm+d)));save()};
+const bump=d=>{setVal('bpm',Math.min(240,Math.max(40,state.bpm+d)));save();reclick()};
 $('bpmDown').addEventListener('click',()=>bump(-1));
 $('bpmUp').addEventListener('click',()=>bump(1));
 $('mGo').addEventListener('click',()=>metro());
@@ -626,7 +646,7 @@ vSet.addEventListener('input',e=>{
   const t=e.target,S=sets[cur];if(!S)return;
   if(t.id==='gsbKey'){const v=t.value.trim();gsbKey=v||GSB_APP_KEY;try{v?localStorage.setItem('gsb-key',v):localStorage.removeItem('gsb-key')}catch(e){}return}
   if(t.id==='setName'){S.name=t.value||'Set sem nome';const o=$('setSel').selectedOptions[0];if(o)o.textContent=S.name;touch();return}
-  if(t.dataset.o){S[t.dataset.o]=t.value;touch();if(playing?.id===cur){state[t.dataset.o]=t.value;syncAll();route()}return}
+  if(t.dataset.o){S[t.dataset.o]=t.value;touch();if(playing?.id===cur){state[t.dataset.o]=t.value;syncAll();route();reclick()}return}
   const f=t.dataset.f,li=t.closest('.song');if(!f||!li)return;
   const i=+li.dataset.i,x=S.songs[i];
   if(f==='yt'){const v=t.value.trim();x.yt=ytOk(v)?v:'';li.querySelector('.ytl').innerHTML=ytHTML(x);if(v&&!x.yt)return;touch();return}
